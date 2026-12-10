@@ -403,7 +403,7 @@ def test_a_no_ticket_proposal_stays_out_of_teams_and_needs_no_decision(
     assert [row["kind"] for row in store.timeline(incident)] == ["proposed", "rejected"]
 
 
-def test_an_existing_ticket_gets_a_compact_card_and_covers_the_next_incidents(
+def test_an_existing_ticket_stays_off_teams_and_covers_the_next_incidents(
     tmp_path: Path, drafts: list[dict[str, Any]], monkeypatch: pytest.MonkeyPatch
 ):
     config = card_config(tmp_path)
@@ -414,7 +414,10 @@ def test_an_existing_ticket_gets_a_compact_card_and_covers_the_next_incidents(
     incident = store.incident(incident_id)
     assert incident is not None
     cli._make_proposal(config, store, incident, T0, send=True)
-    (card,) = drafts
+    assert drafts == []
+    stored = store.incident(incident_id)
+    assert stored is not None
+    card = cli._card(config, store, stored, known, stored["proposal_token"], T0)
     assert [action["title"] for action in actions(content(card))] == ["Detail"]
     assert "Už je v ticketu: KOVIAN-SCOUT-4" in texts(content(card))
     assert title(card).startswith("[Shop A: disk runs full](")
@@ -428,7 +431,7 @@ def test_an_existing_ticket_gets_a_compact_card_and_covers_the_next_incidents(
     store.resolve(incident_id, T0 + timedelta(minutes=10))
     later = store.open(IMPORT, T0 + timedelta(hours=1))
     cli._propose_due(config, store, T0 + timedelta(hours=2))
-    assert len(drafts) == 1
+    assert drafts == []
     assert store.has_event(later, "covered")
 
 

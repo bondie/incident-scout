@@ -304,11 +304,13 @@ def _propose_due(config: Config, store: Store, now: datetime) -> None:
     for incident in store.open_incidents():
         if incident["proposal"] or not incident["announced_at"]:
             continue
+        if store.has_event(incident["id"], "covered"):
+            continue
         history = store.same_problem(
             incident["fingerprint"], now - timedelta(days=settings.recurring_days)
         )
         covering = _covering(incident, history)
-        cover = _cover(covering)
+        cover = _cover(covering) or _open_ticket(settings, store, incident, now)
         if cover:
             _note_cover(store, incident, cover, now)
             continue
@@ -363,6 +365,22 @@ def _cover(history: Sequence[sqlite3.Row]) -> str:
     return ""
 
 
+def _open_ticket(
+    settings: TicketsConfig, store: Store, incident: sqlite3.Row, now: datetime
+) -> str:
+    """A ticket an older decision on the same problem named, while it is still unresolved."""
+    if not settings.ticket_command:
+        return ""
+    since = now - timedelta(days=settings.ticket_days)
+    for row in _covering(incident, store.same_problem(incident["fingerprint"], since)):
+        ticket = row["decision_ticket"]
+        if not (row["decision"] and ticket):
+            continue
+        if triage.ticket_open(settings.ticket_command, ticket, settings.ticket_closed):
+            return str(ticket)
+    return ""
+
+
 def _note_cover(store: Store, incident: sqlite3.Row, cover: str, now: datetime) -> None:
     if store.has_event(incident["id"], "covered"):
         return
@@ -403,6 +421,7 @@ def _make_proposal(
         return proposal
     if proposal.recommendation == "existing_ticket" and proposal.existing_ticket:
         server.decide(store, fresh, "reject", now, proposal.reason, proposal.existing_ticket)
+        return proposal
     if send and settings.teams_url:
         teams.post(settings.teams_url, _card(config, store, fresh, proposal, token, now))
     return proposal

@@ -77,5 +77,21 @@ def command_precedents(command: Sequence[str]) -> PrecedentFinder:
     return find
 
 
+def ticket_open(command: Sequence[str], key: str, closed: Sequence[str] = ()) -> bool:
+    """Whether a ticket is still unresolved, by an external command that prints it as JSON,
+    such as ticket-precedent's `tp show`. A failed lookup counts as closed, so it is told."""
+    try:
+        completed = subprocess.run(  # noqa: S603 - the command comes from the user's own config
+            [*command, key], capture_output=True, text=True, timeout=60, check=True
+        )
+        ticket = json.loads(completed.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    if not isinstance(ticket, Mapping) or ticket.get("resolution"):
+        return False
+    status = str(ticket.get("status") or "").casefold()
+    return status not in {name.casefold() for name in closed}
+
+
 def started_at(opened_at: str) -> float:
     return datetime.fromisoformat(opened_at).timestamp()
