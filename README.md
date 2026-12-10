@@ -420,8 +420,9 @@ copies, and the ticket draft in the fact set `handoff.ticket` with the JIRA proj
 takes the text as content only; what happens with it is decided by a person's command.
 
 Only proposals that need a decision reach Teams. *No ticket needed* stays on the console and
-the page and is marked rejected with the model's reason. *Already in ticket X* posts a short
-card with only a link to the detail, and the ticket covers the next incidents of the problem.
+the page and is marked rejected with the model's reason. *Already in ticket X* stays there
+too, rejected with that ticket, which then covers the next incidents of the problem; `scout
+propose N --card` still prints its short card with only a link to the detail.
 
 Every incident has an id such as `SCOUT-47`, in the card's meta line, the page, `scout show`
 and `scout history`; every command takes it as well as the plain number.
@@ -459,6 +460,12 @@ of the last `recurring_days`, a new incident of the same problem is still opened
 but instead of a new proposal it gets a *covered by SHOP-123* line in the log and timeline,
 nothing in Teams. Without a ticket or reason, any earlier proposal of the problem in that
 window blocks a new one, as before. A decision without them keeps the ones recorded earlier.
+With `ticket_command`, a decision that named a ticket covers the problem for as long as the
+ticket is unresolved, up to `ticket_days` back: the command gets the ticket key as its last
+argument and prints the ticket as JSON, such as ticket-precedent's `tp show`. A ticket is open
+while its `resolution` is empty and its `status` is not one of `ticket_closed` (default Done,
+Closed, Resolved; workflows that never set a resolution need their own list). A ticket that cannot be looked up counts as resolved, so the problem
+is proposed again rather than missed.
 For a rule with `problem_labels`, both count per problem: a decision covers an incident only
 when it was about every problem the incident has, and only incidents that share a problem
 add up to *keeps coming back*. A held incident gets no proposal before it is announced.

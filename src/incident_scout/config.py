@@ -4,7 +4,7 @@ import inspect
 import json
 import os
 import re
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 from pathlib import Path
@@ -73,6 +73,9 @@ class TicketsConfig:
     recurring_days: int = 7
     max_per_hour: int = 4
     port: int = 8765
+    ticket_command: tuple[str, ...] = ()
+    ticket_days: int = 90
+    ticket_closed: tuple[str, ...] = ("Done", "Closed", "Resolved")
 
 
 @dataclass(frozen=True)
@@ -172,7 +175,11 @@ def load_config(path: Path | None = None) -> Config:
     if raw.get("tickets"):
         if "investigator" not in options:
             raise ConfigError("tickets need the investigator section, which runs the model")
-        options["tickets"] = _build(TicketsConfig, raw["tickets"], "tickets")
+        tickets = dict(raw["tickets"])
+        tickets["ticket_command"] = _command(tickets.get("ticket_command") or ())
+        if "ticket_closed" in tickets:
+            tickets["ticket_closed"] = tuple(map(str, tickets["ticket_closed"] or ()))
+        options["tickets"] = _build(TicketsConfig, tickets, "tickets")
     if raw.get("logos"):
         if not isinstance(raw["logos"], Mapping):
             raise ConfigError("logos must map a shop to a png/jpg file or an https URL")
@@ -289,10 +296,7 @@ def _investigator(
     data["evidence"] = tuple(queries)
     named = data.get("precedents_from") or ()
     data["precedents_from"] = (named,) if isinstance(named, str) else tuple(map(str, named))
-    command = data.get("precedents_command") or ()
-    data["precedents_command"] = tuple(
-        str(Path(part).expanduser()) if part.startswith("~") else str(part) for part in command
-    )
+    data["precedents_command"] = _command(data.get("precedents_command") or ())
     return cast(InvestigatorConfig, _build(InvestigatorConfig, data, "investigator"))
 
 
@@ -511,6 +515,12 @@ def _rewrite_steps(steps: Any, where: str) -> tuple[tuple[str, str], ...]:
 def _substituted(values: Any, variables: Mapping[str, str]) -> tuple[str, ...]:
     items = [values] if isinstance(values, str) else list(values)
     return tuple(Template(str(item)).safe_substitute(variables) for item in items)
+
+
+def _command(parts: Sequence[str]) -> tuple[str, ...]:
+    return tuple(
+        str(Path(part).expanduser()) if part.startswith("~") else str(part) for part in parts
+    )
 
 
 def _build(cls: Any, values: Mapping[str, Any], where: str) -> Any:

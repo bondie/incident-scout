@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import plistlib
+import sys
 import threading
 from collections.abc import Iterator
 from datetime import UTC, datetime, timedelta
@@ -600,3 +601,89 @@ def test_status_tells_a_gathering_incident_apart(
     shown = {row["id"]: row for row in json.loads(capsys.readouterr().out)["open"]}
     assert shown[f"SCOUT-{told}"]["announced_at"]
     assert [row["announced_at"] for row in shown.values()].count(None) == 1
+
+
+def test_a_proposal_for_an_existing_ticket_stays_off_teams(
+    config_path: Path, calls: Calls, monkeypatch: pytest.MonkeyPatch
+):
+    config = load_config(config_path)
+    store = Store(config.state_path)
+    existing = Proposal(
+        **{**ANSWER, "recommendation": "existing_ticket", "existing_ticket": "DB-7"},
+        model="tiny",
+        seconds=1.0,
+    )
+    monkeypatch.setattr(cli, "draft", lambda *_args, **_kwargs: existing)
+    incident_id = opened(store, 40)
+    store.touch(incident_id, DISK, T0)
+    cli._propose_due(config, store, T0)
+    incident = store.incident(incident_id)
+    assert incident is not None
+    assert incident["decision"] == "rejected"
+    assert incident["decision_ticket"] == "DB-7"
+    assert calls.posts == []
+
+
+def ticket_config(tmp_path: Path) -> Path:
+    path = tmp_path / "config.yaml"
+    path.write_text(
+        CONFIG.format(state=tmp_path / "state.db").replace(
+            "port: 8766}", "port: 8766, ticket_command: [tp, show], ticket_days: 90}"
+        )
+    )
+    return path
+
+
+@pytest.mark.parametrize(("ticket_is_open", "covered"), [(True, True), (False, False)])
+def test_a_decision_with_an_open_ticket_covers_beyond_the_recurring_window(
+    tmp_path: Path,
+    calls: Calls,
+    monkeypatch: pytest.MonkeyPatch,
+    ticket_is_open: bool,
+    covered: bool,
+):
+    config = load_config(ticket_config(tmp_path))
+    assert config.tickets is not None
+    assert config.tickets.ticket_command == ("tp", "show")
+    asked: list[tuple[tuple[str, ...], str]] = []
+
+    def lookup(command: tuple[str, ...], key: str, closed: tuple[str, ...]) -> bool:
+        assert closed == ("Done", "Closed", "Resolved")
+        asked.append((command, key))
+        return ticket_is_open
+
+    monkeypatch.setattr(triage, "ticket_open", lookup)
+    store = Store(config.state_path)
+    month_ago = T0 - timedelta(days=30)
+    earlier = store.open(DISK, month_ago)
+    store.save_proposal(earlier, PROPOSAL.to_json(), "tok", month_ago)
+    store.decide(earlier, "rejected", month_ago, "data in the ERP", "SHOP-12")
+    store.resolve(earlier, month_ago + timedelta(hours=1))
+
+    now = opened(store, 40)
+    store.touch(now, DISK, T0)
+    cli._propose_due(config, store, T0)
+    assert asked == [(("tp", "show"), "SHOP-12")]
+    assert store.has_event(now, "covered") is covered
+    assert len(calls.drafts) == (0 if covered else 1)
+
+
+def test_ticket_open_reads_the_resolution_and_treats_failures_as_closed(tmp_path: Path):
+    script = tmp_path / "show.py"
+    script.write_text(
+        "import json, sys\n"
+        "key = sys.argv[1]\n"
+        "if key == 'BAD-1':\n"
+        "    sys.exit(2)\n"
+        "status = {'DONE-1': 'Done', 'BILLED-1': 'Invoiced'}.get(key, 'Production')\n"
+        "resolution = 'Fixed' if key == 'FIXED-1' else ''\n"
+        "print(json.dumps({'key': key, 'status': status, 'resolution': resolution}))\n"
+    )
+    command = (sys.executable, "-I", str(script))
+    closed = ("done", "Invoiced")
+    assert triage.ticket_open(command, "OPEN-1", closed) is True
+    assert triage.ticket_open(command, "DONE-1", closed) is False
+    assert triage.ticket_open(command, "BILLED-1", closed) is False
+    assert triage.ticket_open(command, "FIXED-1", closed) is False
+    assert triage.ticket_open(command, "BAD-1") is False
+    assert triage.ticket_open(("/nonexistent/tp",), "OPEN-1") is False
