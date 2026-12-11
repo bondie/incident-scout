@@ -17,13 +17,15 @@ from typing import Literal
 
 from .engine import with_offset
 from .models import Series
-from .rules import cloudwatch
+from .rules import cloudwatch, sentry
 from .sources.base import Telemetry
 
 _COUNT = re.compile(r"^\s*\d+x\s+")
 _ONE_LABEL = re.compile(r"[\w.]+=(?!.*\s[\w.]+=).*")
 
-EvidenceKind = Literal["promql", "logql", "logql_top", "cloudwatch", "logs_insights", "ecs_events"]
+EvidenceKind = Literal[
+    "promql", "logql", "logql_top", "cloudwatch", "logs_insights", "ecs_events", "sentry_event"
+]
 STEP = 300
 
 
@@ -35,7 +37,9 @@ class EvidenceQuery:
     two series), `logql_top` gives one total per series over the whole window, written as
     `[$window]`. `logs_insights` gives a timeline when it groups by `bin(...)` and totals
     otherwise. `ecs_events` lists deployments and service events of the ECS cluster named
-    by the query. `$label` placeholders take the incident's labels, e.g. `shop="$shop"`, in
+    by the query. `sentry_event` shows the latest event of the Sentry issue named by the query
+    (`$issue`): the exception, the innermost stack frames and the request route. `$label`
+    placeholders take the incident's labels, e.g. `shop="$shop"`, in
     the query and in `log_groups`; a query whose log group names a label the incident does not
     have is left out. A query only runs for incidents of rules on its `source`.
     """
@@ -148,6 +152,9 @@ def _seed(line: str) -> str:
     only one label: `24x  nginx_error=upstream timed out` -> `upstream timed out`."""
     if "message=" in line:
         return line.split("message=", 1)[1]
+    for prefix in ("exception: ", "message: "):
+        if line.startswith(prefix):
+            return line.removeprefix(prefix)
     text = _COUNT.sub("", line).strip()
     if _ONE_LABEL.fullmatch(text):
         return text.split("=", 1)[1]
@@ -168,6 +175,8 @@ async def _section(
         return [f"{_clock(moment)}  {name}: {message}" for moment, name, message in events][
             -query.limit :
         ]
+    if query.kind == "sentry_event":
+        return await sentry(telemetry).latest_event(text.strip(), query.limit)
     if query.kind == "logs_insights":
         series = await cloudwatch(telemetry).log_query(query.log_groups, text, start, end)
         if "bin(" in text:

@@ -280,6 +280,15 @@ in the window, or its affected users with `measure: users`. `match` keeps only i
 labels fully match the regexes, for example to leave out errors of console commands run by
 hand.
 
+For the investigator, an evidence query of kind `sentry_event` with `query: $issue` on the
+same source adds the issue's latest event to the pack: the exception and its causes, the
+three innermost stack frames and the application's own frames (marked `*`), the request
+method and route, and the event time. It never reads the event's user, headers, cookies or
+breadcrumbs. The route loses credentials, query and fragment; e-mail addresses and token-like
+path segments (8 or more characters with a digit or mixed case, or 20 or more) are masked,
+while route names such as `product-variants` stay. In messages, e-mail addresses are masked
+and URL query strings cut.
+
 Choose `since` with the incident in mind: an issue stays a problem while it has events in the
 window, so a day-long window keeps the incident open for a day after its last event and
 catches an issue whose second event comes hours after the first.
