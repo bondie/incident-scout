@@ -22,12 +22,13 @@ from .sources.cloudwatch import CloudWatchTelemetry
 from .sources.elasticsearch import ElasticsearchTelemetry
 from .sources.http import HttpTelemetry
 from .sources.mcp import McpTelemetry, McpTools
+from .sources.sentry import MEASURES, SentryTelemetry
 from .sources.tls import parse_targets
 
 _ENV = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
 CLOUDWATCH_KINDS = ("cloudwatch", "logs_insights")
-WINDOW_KINDS = (*CLOUDWATCH_KINDS, "elasticsearch", "cloudflare")
-THRESHOLD_KINDS = ("elasticsearch", "cloudflare", "tls")
+WINDOW_KINDS = (*CLOUDWATCH_KINDS, "elasticsearch", "cloudflare", "sentry")
+THRESHOLD_KINDS = ("elasticsearch", "cloudflare", "sentry", "tls")
 ELASTICSEARCH_OPTIONS = ("index", "time_field")
 GROUP_BY_KINDS = ("elasticsearch", "cloudflare")
 DEFAULT = "default"
@@ -340,6 +341,7 @@ def build_telemetry(
     | CloudWatchTelemetry
     | ElasticsearchTelemetry
     | CloudflareTelemetry
+    | SentryTelemetry
 ):
     options = dict(source)
     options.pop("vars", None)
@@ -354,6 +356,13 @@ def build_telemetry(
         if not options.get("zone") or not options.get("token"):
             raise ConfigError("source.zone and source.token are required for a cloudflare source")
         return cast(CloudflareTelemetry, _build(CloudflareTelemetry, options, "source"))
+    if kind == "sentry":
+        if not options.get("org") or not options.get("token"):
+            raise ConfigError("source.org and source.token are required for a sentry source")
+        for key in ("projects", "environments"):
+            if isinstance(options.get(key), str):
+                options[key] = [options[key]]
+        return cast(SentryTelemetry, _build(SentryTelemetry, options, "source"))
     if kind == "cloudwatch":
         allowed = {
             key: options[key] for key in ("profile", "region", "query_timeout") if key in options
@@ -365,8 +374,8 @@ def build_telemetry(
         return CloudWatchTelemetry(**allowed)
     if kind != "mcp":
         raise ConfigError(
-            f"Unknown source type {kind!r}, expected mcp, http, cloudwatch, elasticsearch"
-            " or cloudflare"
+            f"Unknown source type {kind!r}, expected mcp, http, cloudwatch, elasticsearch,"
+            " cloudflare or sentry"
         )
     tools = _build(McpTools, options.pop("tools", None) or {}, "source.tools")
     server = options.pop("claude_mcp_server", None)
@@ -431,6 +440,13 @@ def _rule(item: Mapping[str, Any], variables: Mapping[str, str]) -> Rule:
         data["query"] = _json_query(data["query"], variables, f"rules.{name}.query", "filter")
         if not isinstance(data.get("group_by", ""), str):
             data["group_by"] = ",".join(_substituted(data["group_by"], variables))
+    if data["kind"] == "sentry":
+        data.setdefault("key_labels", ("issue",))
+        if data.setdefault("measure", "events") not in MEASURES:
+            raise ConfigError(f"rules.{name}.measure must be one of {MEASURES}")
+        data["match"] = _match(data.get("match"), f"rules.{name}.match")
+    elif "measure" in data:
+        raise ConfigError(f"rules.{name}: measure only applies to sentry rules")
     if data["kind"] == "tls":
         data["query"] = _tls_targets(data["query"], variables, f"rules.{name}.query")
         data.setdefault("key_labels", ("target",))
@@ -450,6 +466,20 @@ def _rule(item: Mapping[str, Any], variables: Mapping[str, str]) -> Rule:
     if data["kind"] == "logs_insights" and not data.get("log_groups"):
         raise ConfigError(f"rules.{name}.log_groups is required for logs_insights")
     return cast(Rule, _build(Rule, data, f"rules.{name}"))
+
+
+def _match(value: Any, where: str) -> dict[str, str]:
+    if value is None:
+        return {}
+    if not isinstance(value, Mapping):
+        raise ConfigError(f"{where} must map labels to regexes")
+    patterns = {str(label): str(pattern) for label, pattern in value.items()}
+    for label, pattern in patterns.items():
+        try:
+            re.compile(pattern)
+        except re.error as error:
+            raise ConfigError(f"{where}.{label}: {error}") from error
+    return patterns
 
 
 def _json_query(value: Any, variables: Mapping[str, str], where: str, what: str = "query") -> str:
