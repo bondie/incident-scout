@@ -50,8 +50,9 @@ cp config.example.yaml ~/.config/incident-scout/config.yaml
 The telemetry comes from the standard HTTP APIs (`type: http`), from an MCP server that
 wraps them (`type: mcp`), from Amazon CloudWatch (`type: cloudwatch`, see
 [below](#amazon-cloudwatch)), from Elasticsearch (`type: elasticsearch`, see
-[below](#elasticsearch)), or from Cloudflare's analytics
-(`type: cloudflare`, see [below](#cloudflare)). If the MCP server is already registered in Claude Code,
+[below](#elasticsearch)), from Cloudflare's analytics
+(`type: cloudflare`, see [below](#cloudflare)), or from Sentry issues (`type: sentry`, see
+[below](#sentry)). If the MCP server is already registered in Claude Code,
 `claude_mcp_server: <name>` reuses its URL and credentials, so no token is copied into
 another file.
 
@@ -102,6 +103,7 @@ rules:
 | `logs_insights` | Logs Insights query over the last `since` | Name the number `value`; `filter` after `stats` keeps only the problems |
 | `elasticsearch` | documents matching a query over the last `since`, in total or per `group_by` | Needs an `elasticsearch` source; `above` or `below` keeps only the problems |
 | `cloudflare` | requests of a zone matching a filter over the last `since`, in total or per `group_by` dimensions | Needs a `cloudflare` source; counts are sampled estimates; `above` or `below` keeps only the problems |
+| `sentry` | issues matching a Sentry search with events in the last `since`, one series per issue | Needs a `sentry` source; the value is the issue's events, or its users with `measure: users`; `match` filters labels by regex; `above` or `below` keeps only the problems |
 | `tls` | days until the certificate of each `host:port` expires | Works on any source; `below` keeps only the problems |
 
 `vars` defines `$name` placeholders, so a label selector shared by many rules is written once.
@@ -257,6 +259,60 @@ rules:
     summary: '{clientRequestHTTPHost}: {userAgent} blocked {value:.0f}x in 24 h'
 ```
 
+## Sentry
+
+A `sentry` source reads the issues of one Sentry organization through the REST API. It needs
+the organization slug and a token that can only read (`url` defaults to `https://sentry.io`,
+`timeout` to 30 seconds): an internal integration with *Issue &
+Event*, *Project* and *Organization* set to *Read*, or a personal token with `event:read`,
+`project:read` and `org:read`. `projects` (slugs, resolved to IDs once; an unknown slug fails
+the check) and `environments` narrow every query of the source. Set both: without them the
+rule sees every project the token can read.
+
+The rule's `query` is a Sentry issue search, the same text as in the issue stream
+(`is:unresolved firstSeen:-24h`, `is:regressed`, `is:escalating`, `times_seen:1`); only issues
+with events in the last `since` (default `5m`) are returned. More than 1,000 issues fail the
+rule rather than being cut off, so narrow such a query. Each issue is one series labelled
+`issue` (the short ID, also the default key), `project`, `title`, `culprit`, `level`, `status`
+(the substatus when there is one: `new`, `ongoing`, `regressed`, `escalating`), `first_seen`,
+`events`, `users` and `link`; its value is the issue's events
+in the window, or its affected users with `measure: users`. `match` keeps only issues whose
+labels fully match the regexes, for example to leave out errors of console commands run by
+hand.
+
+Choose `since` with the incident in mind: an issue stays a problem while it has events in the
+window, so a day-long window keeps the incident open for a day after its last event and
+catches an issue whose second event comes hours after the first.
+
+```yaml
+sources:
+  errors:
+    type: sentry
+    org: '<organization slug>'
+    token: '${SENTRY_TOKEN}'
+    projects: [shop-a-server, shop-b-server]
+    environments: [prod]
+
+rules:
+  - name: sentry-new-issue
+    kind: sentry
+    source: errors
+    query: 'firstSeen:-24h'
+    since: 24h
+    above: 1
+    match: {culprit: '(?!.*bin/console).*'}
+    summary: '{project}: new error {title} ({value:.0f}x)'
+    url: '{link}'
+  - name: sentry-regressed
+    kind: sentry
+    source: errors
+    query: 'is:regressed'
+    since: 24h
+    above: 0
+    summary: '{project}: {title} is back ({value:.0f}x)'
+    url: '{link}'
+```
+
 ## TLS certificates
 
 A `tls` rule reads the certificate of every `host:port` in its `query` (a list, or a comma or
@@ -320,7 +376,7 @@ Both kinds need `above` or `below`; without a threshold every series would be a 
 `scout backtest` replays `promql` rules through range queries in daily chunks and groups the
 moments a rule fired into episodes. `cloudwatch` rules are replayed the same way, with their
 own period as the step and their threshold applied to every point; `logs_insights`,
-`elasticsearch`, `cloudflare` and `tls` rules cannot be replayed yet. It counts only episodes long enough to pass `for_runs`.
+`elasticsearch`, `cloudflare`, `sentry` and `tls` rules cannot be replayed yet. It counts only episodes long enough to pass `for_runs`.
 Some MCP servers let log queries look back only from "now", without setting a step. For
 those, `logql` rules are replayed in 12-hour chunks reached with LogQL `offset`, so the
 server's automatic step stays below the rule's window and short spikes are not stepped over.

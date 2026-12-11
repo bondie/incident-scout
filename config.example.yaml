@@ -40,6 +40,12 @@ source:
 #     type: cloudflare
 #     zone: '<zone id>'
 #     token: ${CLOUDFLARE_API_TOKEN}     # only Zone > Analytics > Read on that zone
+#   errors:                            # Sentry issues, for sentry rules
+#     type: sentry
+#     org: '<organization slug>'
+#     token: ${SENTRY_TOKEN}             # read only: event:read, project:read, org:read
+#     projects: [shop-a-server]
+#     environments: [prod]
 #   cluster:                           # one cluster for all shops: the shop is in a label
 #     type: http
 #     prometheus_url: https://prometheus.example

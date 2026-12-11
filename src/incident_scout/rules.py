@@ -13,6 +13,7 @@ from .sources.base import SourceError, Telemetry, parse_duration
 from .sources.cloudflare import CloudflareTelemetry
 from .sources.cloudwatch import CloudWatchTelemetry
 from .sources.elasticsearch import ElasticsearchTelemetry
+from .sources.sentry import SentryTelemetry
 from .sources.tls import certificate_series, parse_targets
 
 RuleKind = Literal[
@@ -23,6 +24,7 @@ RuleKind = Literal[
     "logs_insights",
     "elasticsearch",
     "cloudflare",
+    "sentry",
     "tls",
 ]
 METRIC_DELAY = 60  # CloudWatch publishes a period's datapoint about a minute after it ends
@@ -54,6 +56,9 @@ class Rule:
     `index`, `group_by` and `time_field` belong to elasticsearch rules, whose query is the JSON
     of an Elasticsearch query clause. A cloudflare rule's query is the JSON of a GraphQL
     `httpRequestsAdaptiveGroups` filter and its `group_by` lists dimensions, comma separated.
+    A sentry rule's query is a Sentry issue search; each issue is one series whose value is its
+    events in the last `since`, or its affected users when `measure` is `users`, and `match`
+    keeps only issues whose labels fully match the given regexes.
     """
 
     name: str
@@ -83,6 +88,7 @@ class Rule:
     index: str | None = None
     group_by: str | None = None
     time_field: str = "timestamp"
+    measure: str = "events"
 
     def breached(self, value: float) -> bool:
         if self.above is not None and value <= self.above:
@@ -122,6 +128,9 @@ async def _series(rule: Rule, telemetry: Telemetry, now: float) -> Sequence[Seri
         return await elasticsearch(telemetry).count(
             rule.index, json.loads(rule.query), window, now, rule.group_by, rule.time_field
         )
+    if rule.kind == "sentry":
+        found = await sentry(telemetry).issues(rule.query, window, now, rule.measure)
+        return [s for s in found if _labels_match(rule, s.labels)]
     if rule.kind == "cloudflare":
         dimensions = tuple(d.strip() for d in (rule.group_by or "").split(",") if d.strip())
         return await cloudflare(telemetry).count(json.loads(rule.query), window, now, dimensions)
@@ -131,6 +140,12 @@ async def _series(rule: Rule, telemetry: Telemetry, now: float) -> Sequence[Seri
 def cloudflare(telemetry: Telemetry) -> CloudflareTelemetry:
     if not isinstance(telemetry, CloudflareTelemetry):
         raise SourceError("cloudflare queries need a cloudflare source")
+    return telemetry
+
+
+def sentry(telemetry: Telemetry) -> SentryTelemetry:
+    if not isinstance(telemetry, SentryTelemetry):
+        raise SourceError("sentry queries need a sentry source")
     return telemetry
 
 
@@ -264,6 +279,10 @@ def _alert_finding(rule: Rule, alert: Alert) -> Finding:
 
 
 def _matches(rule: Rule, alert: Alert) -> bool:
+    return _labels_match(rule, alert.labels)
+
+
+def _labels_match(rule: Rule, labels: Mapping[str, str]) -> bool:
     return all(
-        re.fullmatch(pattern, alert.labels.get(label, "")) for label, pattern in rule.match.items()
+        re.fullmatch(pattern, labels.get(label, "")) for label, pattern in rule.match.items()
     )
