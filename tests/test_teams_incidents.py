@@ -39,7 +39,7 @@ from .test_history import PACK
 from .test_tickets import PROPOSAL
 
 DISK = Finding("disk", "shop=a", "critical", "a: 95% full", 0.95, url="https://grafana/disk")
-HEADER = teams.Header("Kovian", "Disk full", key="a")
+HEADER = teams.Header("Shopa", "Disk full", key="a")
 
 
 class Poster:
@@ -114,7 +114,7 @@ def test_an_opened_incident_without_a_diagnosis(store: Store):
     assert title(card) == "[Disk full](https://grafana/disk)"
     assert message(card) == "95% full"
     assert marker(card)["color"] == "Attention"
-    assert meta(card) == f"SCOUT-{incident_id} | Kritický | Kovian | disk"
+    assert meta(card) == f"SCOUT-{incident_id} | Kritický | Shopa | disk"
     assert status(card) == ("Kritický", "Attention")
     assert stats(card) == [("Začátek", *moment(T0))]
     assert notes(card) == []
@@ -215,7 +215,7 @@ def test_a_resolved_incident_says_how_long_it_lasted(store: Store):
     (card,) = poster.cards
     assert title(card) == "Disk full"
     assert message(card) == "95% full"
-    assert meta(card) == f"SCOUT-{incident_id} | Vyřešeno | Kovian | disk"
+    assert meta(card) == f"SCOUT-{incident_id} | Vyřešeno | Shopa | disk"
     assert status(card) == ("Vyřešeno", "Good")
     assert stats(card) == [("Trvání", "1 h 5 min", ""), ("Konec", *moment(ended))]
     assert notes(card) == []
@@ -230,7 +230,7 @@ def test_without_a_rule_title_the_headline_names_the_problem(store: Store):
     untitled = TeamsNotifier(
         "https://teams.example/alerts",
         store.incident,
-        lambda _row: teams.Header("Kovian", "", key="a"),
+        lambda _row: teams.Header("Shopa", "", key="a"),
         "Czech",
         poster=poster,
     )
@@ -248,7 +248,7 @@ def test_the_title_links_to_the_telemetry_with_brackets_escaped(store: Store):
     bracketed = TeamsNotifier(
         "https://teams.example/alerts",
         store.incident,
-        lambda _row: teams.Header("Kovian", "Import [ERP] (KARAT)", key="a"),
+        lambda _row: teams.Header("Shopa", "Import [ERP] (ERP)", key="a"),
         "Czech",
         poster=poster,
     )
@@ -257,7 +257,7 @@ def test_the_title_links_to_the_telemetry_with_brackets_escaped(store: Store):
 
     (card,) = poster.cards
     assert title(card) == (
-        "[Import \\[ERP\\] \\(KARAT\\)]"
+        "[Import \\[ERP\\] \\(ERP\\)]"
         "(https://kibana/app/discover#/?_g=%28time:%28from:now-15m%29%29&q=a%20b)"
     )
     assert buttons(card)[0]["url"] == url
@@ -267,37 +267,37 @@ def test_the_title_links_to_the_telemetry_with_brackets_escaped(store: Store):
     ("summary", "shops", "expected"),
     [
         (
-            "prod-hetzner-albra: ERP customer se nepropsal na e-shop "
+            "vps-shop-b: ERP customer se nepropsal na e-shop "
             "(1×: 193CEE5D-4E57-4B9E-5715-802A0BE114F9) – Entity not found",
-            ("prod-hetzner-albra", "Albra"),
+            ("vps-shop-b", "Shopb"),
             (
                 "ERP customer se nepropsal na e-shop",
                 "1×: 193CEE5D-4E57-4B9E-5715-802A0BE114F9 – Entity not found",
             ),
         ),
         (
-            "kovian: Orchesty nestahuje data z KARATu (3 chyb za 2 h)",
-            ("kovian", "Kovian"),
-            ("Orchesty nestahuje data z KARATu", "3 chyb za 2 h"),
+            "shopa: Orchesty nestahuje data z ERP (3 chyb za 2 h)",
+            ("shopa", "Shopa"),
+            ("Orchesty nestahuje data z ERP", "3 chyb za 2 h"),
         ),
         (
-            "Orchesty orchesty-haspl-prod: kontejner detector spadl na paměť (OOMKilled)",
+            "Orchesty orchesty-shopc-prod: kontejner detector spadl na paměť (OOMKilled)",
             ("orchesty", "Orchesty"),
-            ("Orchesty orchesty-haspl-prod: kontejner detector spadl na paměť", "OOMKilled"),
+            ("Orchesty orchesty-shopc-prod: kontejner detector spadl na paměť", "OOMKilled"),
         ),
         (
             "Orchesty: RAM nodu n1 obsazená na 95%",
             ("orchesty", "Orchesty"),
             ("RAM nodu n1 obsazená na 95%", ""),
         ),
-        ("haspl: 37x HTTP 5xx za 5 min", ("haspl", "Hašpl"), ("37x HTTP 5xx za 5 min", "")),
+        ("shopc: 37x HTTP 5xx za 5 min", ("shopc", "Shopc"), ("37x HTTP 5xx za 5 min", "")),
         (
-            "kovian: TLS karat.kovian.sk:29092 platí do 2026-11-20 23:59:59 UTC (-0.4 dní)",
-            ("kovian", "Kovian"),
-            ("TLS karat.kovian.sk:29092 platí do 2026-11-20 23:59:59 UTC", "-0.4 dní"),
+            "shopa: TLS erp.shopa.sk:29092 platí do 2026-11-20 23:59:59 UTC (-0.4 dní)",
+            ("shopa", "Shopa"),
+            ("TLS erp.shopa.sk:29092 platí do 2026-11-20 23:59:59 UTC", "-0.4 dní"),
         ),
-        ("Kovian: web neodpovídá", ("kovian", "Kovian"), ("web neodpovídá", "")),
-        ("other: disk full", ("kovian", "Kovian"), ("other: disk full", "")),
+        ("Shopa: web neodpovídá", ("shopa", "Shopa"), ("web neodpovídá", "")),
+        ("other: disk full", ("shopa", "Shopa"), ("other: disk full", "")),
         ("(1×) only a detail", (), ("(1×) only a detail", "")),
     ],
 )
@@ -324,7 +324,7 @@ def test_english_labels(store: Store):
     )
     english.post([opened(incident_id), diagnosed(incident_id)])
     (card,) = poster.cards
-    assert meta(card) == f"SCOUT-{incident_id} | Critical | Kovian | disk"
+    assert meta(card) == f"SCOUT-{incident_id} | Critical | Shopa | disk"
     assert stats(card) == [("Started", *moment(T0))]
     assert notes(card) == ["Cause: MySQL refuses connections. (confidence high)"]
     assert buttons(card)[0]["title"] == "Telemetry"
@@ -385,7 +385,7 @@ def test_long_texts_are_clipped_and_the_logo_dropped_to_fit(
     store.save_diagnosis(
         incident_id, json.dumps({**json.loads(DIAGNOSIS.to_json()), "likely_cause": long_cause}), T0
     )
-    header = teams.Header("Kovian", "Disk full " * 100, teams.logo(str(logo)), "a")
+    header = teams.Header("Shopa", "Disk full " * 100, teams.logo(str(logo)), "a")
     notifier_with_logo = TeamsNotifier(
         "https://teams.example/alerts", store.incident, lambda _row: header, "Czech", poster=poster
     )
@@ -412,19 +412,19 @@ def test_an_orchesty_incident_names_the_shop_it_hit(tmp_path: Path):
     config = orchesty_config(tmp_path)
     store = Store(config.state_path)
     cards = []
-    for namespace in ("orchesty-albra-prod", "orchesty-haspl-prod", "monitoring"):
+    for namespace in ("orchesty-shopb-prod", "orchesty-shopc-prod", "monitoring"):
         incident = store.incident(store.open(oom(namespace), T0))
         assert incident is not None
         event = opened(incident["id"], oom(namespace))
         cards.append(teams.incident_card(event, incident, cli._card_header(config, incident)))
-    albra, haspl, cluster = cards
-    assert meta(albra) == "SCOUT-1 | Critical | Albra | Orchesty | oom@orchesty"
-    assert meta(haspl) == "SCOUT-2 | Critical | Hašpl | Orchesty | oom@orchesty"
+    shopb, shopc, cluster = cards
+    assert meta(shopb) == "SCOUT-1 | Critical | Shopb | Orchesty | oom@orchesty"
+    assert meta(shopc) == "SCOUT-2 | Critical | Shopc | Orchesty | oom@orchesty"
     assert meta(cluster) == "SCOUT-3 | Critical | Orchesty | oom@orchesty"
     assert [image(card) is not None for card in cards] == [True, True, False]
     assert (
-        message(haspl)
-        == "Orchesty orchesty-haspl-prod: kontejner detector spadl na paměť (OOMKilled)"
+        message(shopc)
+        == "Orchesty orchesty-shopc-prod: kontejner detector spadl na paměť (OOMKilled)"
     )
 
 
@@ -450,12 +450,12 @@ def test_a_shop_label_without_a_pattern_names_the_shop_as_it_is(tmp_path: Path):
     config = orchesty_config(tmp_path)
     plain = replace(config, rules=[replace(config.rules[0], shop_pattern="")])
     store = Store(config.state_path)
-    incident = store.incident(store.open(oom("haspl"), T0))
+    incident = store.incident(store.open(oom("shopc"), T0))
     assert incident is not None
     header = cli._card_header(plain, incident)
-    assert (header.shop, header.key, header.context) == ("Hašpl", "orchesty", "Orchesty")
+    assert (header.shop, header.key, header.context) == ("Shopc", "orchesty", "Orchesty")
 
-    (tmp_path / "config.yaml").write_text("shop_aliases: [albra]")
+    (tmp_path / "config.yaml").write_text("shop_aliases: [shopb]")
     with pytest.raises(ConfigError, match="shop_aliases must map"):
         load_config(tmp_path / "config.yaml")
 
@@ -523,7 +523,7 @@ def test_dates_reach_teams_in_the_exact_form_its_date_functions_take(store: Stor
 
 CONFIG = """
 state_path: {state}
-source: {{type: http, prometheus_url: "http://prom", vars: {{shop: kovian}}}}
+source: {{type: http, prometheus_url: "http://prom", vars: {{shop: shopa}}}}
 notify:
   desktop: false
   teams_url: ${{TEAMS_ALERTS_URL}}

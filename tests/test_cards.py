@@ -27,20 +27,20 @@ __all__ = ["calls", "page_server"]
 
 CONFIG = """
 state_path: {state}
-source: {{type: http, prometheus_url: "http://prom", vars: {{shop: kovian{title}}}}}
+source: {{type: http, prometheus_url: "http://prom", vars: {{shop: shopa{title}}}}}
 notify: {{desktop: false}}
 investigator: {{model: tiny, language: Czech}}
 tickets: {{teams_url: "https://teams.example/hook", recurring_days: 7, port: 8766}}
 {logos}
 rules:
   - {{name: import, kind: logql, query: 'failed', key_labels: [type], record_labels: [code],
-      title: Import zákazníků z KARATu}}
+      title: Import zákazníků z ERP}}
   - {{name: down, kind: promql, query: 'up == 0', key_labels: [shop], title: Shop down}}
 """
 IMPORT = Finding("import", "type=customer", "warning", "3x import failed", 3.0)
 ORCHESTY = """
 state_path: {state}
-source: {{type: http, prometheus_url: "http://prom", vars: {{shop: kovian}}}}
+source: {{type: http, prometheus_url: "http://prom", vars: {{shop: shopa}}}}
 sources:
   orchesty:
     type: http
@@ -52,9 +52,9 @@ sources:
 notify: {{desktop: false}}
 investigator: {{model: tiny, language: Czech}}
 tickets: {{teams_url: "https://teams.example/hook", recurring_days: 7, port: 8766}}
-logos: {{prod-hetzner-albra: {logo}, haspl: {logo}}}
-shop_titles: {{prod-hetzner-albra: Albra, orchesty: Orchesty, haspl: Hašpl}}
-shop_aliases: {{albra: prod-hetzner-albra}}
+logos: {{vps-shop-b: {logo}, shopc: {logo}}}
+shop_titles: {{vps-shop-b: Shopb, orchesty: Orchesty, shopc: Shopc}}
+shop_aliases: {{shopb: vps-shop-b}}
 rules:
   - {{name: oom, kind: promql, query: oom, key_labels: [namespace], severity: critical,
       title: Kontejner spadl na paměť, sources: [orchesty]}}
@@ -189,28 +189,28 @@ DETAIL = "http://127.0.0.1:8766/incidents/1?t=tok"
 def test_the_card_is_one_row_with_the_shop_logo_in_the_meta_line(
     tmp_path: Path, capsys: pytest.CaptureFixture[str]
 ):
-    logo = tmp_path / "kovian.png"
+    logo = tmp_path / "shopa.png"
     logo.write_bytes(b"\x89PNG small")
-    config = card_config(tmp_path, logos=f"logos: {{kovian: {logo}}}")
+    config = card_config(tmp_path, logos=f"logos: {{shopa: {logo}}}")
     store = Store(config.state_path)
     card = card_for(config, store, store.open(IMPORT, T0))
     assert title(card) == f"[Shop A: disk runs full]({DETAIL})"
     assert left(card)[0]["size"] == "Medium"
     assert left(card)[0]["weight"] == "Bolder"
     assert message(card) == "Disk fills up again every day."
-    assert meta(card) == "SCOUT-1 | Trvá | Kovian | priorita vysoká | import"
+    assert meta(card) == "SCOUT-1 | Trvá | Shopa | priorita vysoká | import"
     logo_block = image(card)
     assert logo_block is not None
     assert logo_block["url"].startswith("data:image/png;base64,")
-    assert (logo_block["altText"], logo_block["width"]) == ("Kovian", "16px")
+    assert (logo_block["altText"], logo_block["width"]) == ("Shopa", "16px")
     assert content(card)["fallbackText"] == "🎫 SCOUT-1 · Shop A: disk runs full"
 
     logo.write_bytes(b"x" * 19 * 1024)
     assert image(card_for(config, store, 1)) is None
     assert "at most 18 KB" in capsys.readouterr().err
 
-    titled = card_config(tmp_path, title="Kovian.sk")
-    assert "| Kovian.sk |" in meta(card_for(titled, store, 1))
+    titled = card_config(tmp_path, title="Shopa.sk")
+    assert "| Shopa.sk |" in meta(card_for(titled, store, 1))
     assert teams.logo("https://cdn.example/logo.png") == "https://cdn.example/logo.png"
 
 
@@ -243,27 +243,25 @@ def test_a_shop_label_names_the_shop_when_the_source_has_no_shop_var(tmp_path: P
 
 
 def test_shop_titles_name_a_shop_unless_the_rule_or_source_does(tmp_path: Path):
-    titles = "shop_titles: {Kovian: Kovian.cz, prod-hetzner-albra: Albra}"
+    titles = "shop_titles: {Shopa: Shopa.cz, vps-shop-b: Shopb}"
     config = card_config(tmp_path, logos=titles)
-    assert config.shop_titles == {"Kovian": "Kovian.cz", "prod-hetzner-albra": "Albra"}
+    assert config.shop_titles == {"Shopa": "Shopa.cz", "vps-shop-b": "Shopb"}
     store = Store(config.state_path)
-    kovian = store.incident(store.open(IMPORT, T0))
-    labelled = Finding(
-        **{**IMPORT.__dict__, "key": "shop=albra", "labels": {"shop": "prod-hetzner-albra"}}
-    )
-    albra = store.incident(store.open(labelled, T0))
-    assert kovian is not None
-    assert albra is not None
+    shopa = store.incident(store.open(IMPORT, T0))
+    labelled = Finding(**{**IMPORT.__dict__, "key": "shop=shopb", "labels": {"shop": "vps-shop-b"}})
+    shopb = store.incident(store.open(labelled, T0))
+    assert shopa is not None
+    assert shopb is not None
 
-    header = cli._card_header(config, kovian)
-    assert (header.shop, header.key, header.context) == ("Kovian.cz", "kovian", "")
-    assert "| Kovian.cz |" in meta(card_for(config, store, kovian["id"]))
+    header = cli._card_header(config, shopa)
+    assert (header.shop, header.key, header.context) == ("Shopa.cz", "shopa", "")
+    assert "| Shopa.cz |" in meta(card_for(config, store, shopa["id"]))
     unnamed = replace(config, rules=[Rule("import", "logql", query="q")])
-    assert cli._card_header(unnamed, albra).shop == "Albra"
-    titled = card_config(tmp_path, logos=titles, title="Kovian.sk")
-    assert cli._card_header(titled, kovian).shop == "Kovian.sk"
+    assert cli._card_header(unnamed, shopb).shop == "Shopb"
+    titled = card_config(tmp_path, logos=titles, title="Shopa.sk")
+    assert cli._card_header(titled, shopa).shop == "Shopa.sk"
 
-    (tmp_path / "config.yaml").write_text("shop_titles: [kovian]")
+    (tmp_path / "config.yaml").write_text("shop_titles: [shopa]")
     with pytest.raises(ConfigError, match="shop_titles must map a shop"):
         load_config(tmp_path / "config.yaml")
 
@@ -350,11 +348,11 @@ def test_the_status_follows_recurrence_growth_and_resolution(tmp_path: Path):
 def test_an_orchesty_incident_shows_the_shop_it_hit(tmp_path: Path):
     config = orchesty_config(tmp_path)
     store = Store(config.state_path)
-    card = card_for(config, store, store.open(oom("orchesty-albra-prod"), T0))
-    assert meta(card) == "SCOUT-1 | Trvá | Albra | Orchesty | priorita vysoká | oom@orchesty"
+    card = card_for(config, store, store.open(oom("orchesty-shopb-prod"), T0))
+    assert meta(card) == "SCOUT-1 | Trvá | Shopb | Orchesty | priorita vysoká | oom@orchesty"
     logo_block = image(card)
     assert logo_block is not None
-    assert logo_block["altText"] == "Albra"
+    assert logo_block["altText"] == "Shopb"
 
 
 def test_store_keeps_when_each_record_was_first_seen(store: Store):
@@ -409,7 +407,7 @@ def test_an_existing_ticket_stays_off_teams_and_covers_the_next_incidents(
     config = card_config(tmp_path)
     store = Store(config.state_path)
     incident_id = store.open(IMPORT, T0)
-    known = answer(recommendation="existing_ticket", existing_ticket="KOVIAN-SCOUT-4")
+    known = answer(recommendation="existing_ticket", existing_ticket="SHOPA-SCOUT-4")
     monkeypatch.setattr(cli, "draft", lambda *_: known)
     incident = store.incident(incident_id)
     assert incident is not None
@@ -419,14 +417,14 @@ def test_an_existing_ticket_stays_off_teams_and_covers_the_next_incidents(
     assert stored is not None
     card = cli._card(config, store, stored, known, stored["proposal_token"], T0)
     assert [action["title"] for action in actions(content(card))] == ["Detail"]
-    assert "Už je v ticketu: KOVIAN-SCOUT-4" in texts(content(card))
+    assert "Už je v ticketu: SHOPA-SCOUT-4" in texts(content(card))
     assert title(card).startswith("[Shop A: disk runs full](")
-    assert meta(card) == "SCOUT-1 | Trvá | Kovian | priorita vysoká | import"
+    assert meta(card) == "SCOUT-1 | Trvá | Shopa | priorita vysoká | import"
     assert [label for label, _value, _under in stats(card)] == ["Výskyty (7 d)", "Naposledy"]
     assert content(card)["body"][1]["color"] == "Accent"
     incident = store.incident(incident_id)
     assert incident is not None
-    assert (incident["decision"], incident["decision_ticket"]) == ("rejected", "KOVIAN-SCOUT-4")
+    assert (incident["decision"], incident["decision_ticket"]) == ("rejected", "SHOPA-SCOUT-4")
 
     store.resolve(incident_id, T0 + timedelta(minutes=10))
     later = store.open(IMPORT, T0 + timedelta(hours=1))
@@ -563,9 +561,9 @@ def test_records_date_from_the_first_check_and_from_incidents_without_records(tm
 def test_a_card_too_big_for_teams_goes_without_the_logo(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ):
-    logo = tmp_path / "kovian.png"
+    logo = tmp_path / "shopa.png"
     logo.write_bytes(b"x" * 2048)
-    config = card_config(tmp_path, logos=f"logos: {{kovian: {logo}}}")
+    config = card_config(tmp_path, logos=f"logos: {{shopa: {logo}}}")
     store = Store(config.state_path)
     incident_id = store.open(IMPORT, T0)
     with_logo = card_for(config, store, incident_id)
@@ -600,8 +598,8 @@ def test_propose_prints_an_automatic_decision_and_the_preview_changes_nothing(
 
 
 def test_the_impact_sentence_does_not_end_at_an_abbreviation():
-    text = "Import padá pro objednávku č. A12, např. Kovian, resp. Haspl. Druhá věta."
-    assert teams._sentence(text) == "Import padá pro objednávku č. A12, např. Kovian, resp. Haspl."
+    text = "Import padá pro objednávku č. A12, např. Shopa, resp. Shopc. Druhá věta."
+    assert teams._sentence(text) == "Import padá pro objednávku č. A12, např. Shopa, resp. Shopc."
     assert teams._sentence("Jde o tzv. Ghost produkt. Další.") == "Jde o tzv. Ghost produkt."
     assert teams._sentence("Fails. Then recovers.") == "Fails."
 
@@ -669,23 +667,23 @@ def test_a_proposal_card_carries_a_collapsed_handoff_for_a_chat_bot(tmp_path: Pa
 
 
 def test_the_handoff_names_the_jira_project_of_the_shop(tmp_path: Path):
-    config = replace(card_config(tmp_path), jira_projects={"Kovian": "KOV"})
+    config = replace(card_config(tmp_path), jira_projects={"Shopa": "KOV"})
     store = Store(config.state_path)
     incident_id = store.open(IMPORT, T0)
     card = card_for(config, store, incident_id)
     (block,) = [item for item in content(card)["body"] if item.get("id") == "handoff"]
     assert block["items"][3]["facts"][0] == {"title": "Projekt", "value": "KOV"}
 
-    (tmp_path / "config.yaml").write_text("jira_projects: [kovian]")
+    (tmp_path / "config.yaml").write_text("jira_projects: [shopa]")
     with pytest.raises(ConfigError, match="jira_projects must map a shop"):
         load_config(tmp_path / "config.yaml")
 
 
 def test_the_model_drafts_the_ticket_with_the_shop_name_people_know(tmp_path: Path, calls: Calls):
-    config = card_config(tmp_path, title="Kovian.sk")
+    config = card_config(tmp_path, title="Shopa.sk")
     store = Store(config.state_path)
     incident = store.incident(store.open(IMPORT, T0))
     assert incident is not None
     cli._make_proposal(config, store, incident, T0, send=False)
     (sent,) = calls.drafts
-    assert sent.splitlines()[:2] == ["## Incident", "shop: Kovian.sk"]
+    assert sent.splitlines()[:2] == ["## Incident", "shop: Shopa.sk"]

@@ -135,7 +135,7 @@ def test_alertmanager_rules_cannot_be_backtested():
 
 
 CONNECTOR_RULE = r"""
-vars: {shop: Kovian}
+vars: {shop: Shopa}
 source: {type: http, loki_url: "http://loki"}
 rules:
   - name: connector
@@ -149,7 +149,7 @@ rules:
         - ['\s*\[(entityType|externalCode): [^\]]*\]', '']
         - ['(externalCode: )[^)\s]+', '\1…']
         - ['(?:[A-Za-z]+\\\\)+([A-Za-z]+)', '\1']
-    summary: '$shop: KARAT {type} se nepropsal na e-shop ({count}x: {code}) - {reason}'
+    summary: '$shop: ERP {type} se nepropsal na e-shop ({count}x: {code}) - {reason}'
 """
 
 
@@ -170,14 +170,14 @@ def test_rewritten_series_of_one_problem_become_one_finding(tmp_path: Path):
     )
     customers, orders = run(evaluate(rule, telemetry))
     assert customers.summary == (
-        "Kovian: KARAT customer se nepropsal na e-shop (3x: C1, C2, C3) - "
+        "Shopa: ERP customer se nepropsal na e-shop (3x: C1, C2, C3) - "
         "Customer: First name is too short"
     )
     assert customers.key == "type=customer,reason=Customer: First name is too short"
     assert customers.value == 4
     assert customers.members == ("C1", "C2", "C3")
     assert customers.labels == {"type": "customer", "reason": "Customer: First name is too short"}
-    assert orders.summary == "Kovian: KARAT order se nepropsal na e-shop (1x: O1) - Unknown payment"
+    assert orders.summary == "Shopa: ERP order se nepropsal na e-shop (1x: O1) - Unknown payment"
 
 
 def test_merged_labels_show_five_distinct_values_and_how_many_more():
