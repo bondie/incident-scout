@@ -128,11 +128,11 @@ text still opens one incident per bug:
         - ['\s*\[(entityType|externalCode): [^\]]*\]', '']
         - ['(externalCode: )[^)\s]+', '\1…']
         - ['(?:[A-Za-z]+\\\\)+([A-Za-z]+)', '\1']         # App\\Entity\\Customer -> Customer
-    summary: '$shop: KARAT {type} se nepropsal na e-shop ({count}×: {code}) – {reason}'
+    summary: '$shop: ERP {type} se nepropsal na e-shop ({count}×: {code}) – {reason}'
 ```
 
 Fourteen customers whose first name is too short are then one incident,
-`KARAT customer se nepropsal na e-shop (14×: C1, C2, C3, C4, C5 +9) – First name is too short`.
+`ERP customer se nepropsal na e-shop (14×: C1, C2, C3, C4, C5 +9) – First name is too short`.
 A rule with neither `key_labels` nor `rewrite` keeps every series apart. Alertmanager rules
 are not rewritten. `record_labels` name what one merged series stands for, here a customer:
 ticket cards then count the distinct records the problem hit. Without them, as for metric
@@ -498,9 +498,9 @@ A source shared by several shops (one Orchesty cluster for all of them) can name
 an incident hit from one of its labels: `vars: {shop: orchesty, shop_label: namespace,
 shop_pattern: '^orchesty-(?P<shop>[a-z0-9]+)-prod$'}` takes the `shop` group of the pattern
 from the `namespace` label (the label must be in the rule's `key_labels`; without a pattern
-the whole label is the shop). `shop_aliases: {albra: prod-hetzner-albra}` turns the name
+the whole label is the shop). `shop_aliases: {shopb: vps-shop-b}` turns the name
 found into the key of `logos` and `shop_titles`. The card then shows that shop's logo and
-name with the source as context (`Albra | Orchesty`); a label that does not match leaves
+name with the source as context (`Shop B | Orchesty`); a label that does not match leaves
 the source's own shop.
 A logo per shop goes in front of the shop name: `logos: {shop-a: ~/logos/shop-a.png}`. A
 local png or jpg of at most 18 KB is embedded in the card, an `https://` URL is used as it is.

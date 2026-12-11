@@ -143,14 +143,14 @@ def test_elasticsearch_rules_apply_their_threshold_and_need_their_source():
         query=json.dumps(ERP_ERRORS),
         since="30m",
         above=2,
-        index="kovianprod-orchesty*",
+        index="shopaprod-orchesty*",
         group_by="node.keyword",
         summary="{node}: {value:.0f}x",
     )
     buckets = [{"key": "a", "doc_count": 3}, {"key": "b", "doc_count": 2}]
     telemetry, requests = elasticsearch({"aggregations": {"groups": {"buckets": buckets}}})
     assert [f.summary for f in run(evaluate(rule, telemetry, now=NOW))] == ["a: 3x"]
-    assert requests[0].url.path == "/kovianprod-orchesty*/_search"
+    assert requests[0].url.path == "/shopaprod-orchesty*/_search"
     with pytest.raises(SourceError, match="elasticsearch source"):
         run(evaluate(rule, FakeTelemetry(), now=NOW))
     for kind in ("elasticsearch", "tls"):
@@ -283,7 +283,7 @@ sources:
     type: elasticsearch
     url: http://es:9207
     index: 'orchesty*'
-    vars: {{shop: kovian, erp: erp.example}}
+    vars: {{shop: shopa, erp: erp.example}}
 rules:
   - name: erp-link
     kind: elasticsearch
@@ -322,9 +322,9 @@ def test_config_reads_elasticsearch_sources_and_both_rule_kinds(tmp_path: Path):
         {"terms": {"message.keyword": ['Download "data" from ERP']}},
     ]
     assert (link.group_by, link.since, link.above, link.index) == ("node.keyword", "30m", 2, None)
-    assert link.summary == "kovian: {node} {value:.0f}x"
+    assert link.summary == "shopa: {node} {value:.0f}x"
     assert json.loads(rules["erp-json"].query) == {"term": {"level.keyword": "error"}}
-    assert (rules["erp-json"].index, rules["erp-json"].since) == ("other-kovian", "5m")
+    assert (rules["erp-json"].index, rules["erp-json"].since) == ("other-shopa", "5m")
     cert = rules["erp-cert"]
     assert (cert.query, cert.key_labels) == ("erp.example:29092, shop.example:443", ("target",))
     telemetry = build_telemetry(config.source_options("orchesty-logs"))
