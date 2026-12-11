@@ -15,6 +15,12 @@ PAGE = 100
 MAX_PAGES = 10
 MEASURES = ("events", "users")
 _NEXT = re.compile(r'<([^>]+)>;\s*rel="next";\s*results="true"')
+_SHORT_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]*$")
+_EMAIL = re.compile(r"[\w.+-]+(@|%40)[\w-]+(\.[\w-]+)+", re.IGNORECASE)
+_QUERY = re.compile(r"((?:\w+://|(?:^|(?<=[\s\"'`(]))/)[^\s?#\"'<>`]*)\?[^\s\"'<>`]*")
+_WORDS = re.compile(r"^[a-z]+([-_][a-z]+)*$")
+FRAMES = 8
+VALUE_CHARS = 600
 
 
 class SentryTelemetry:
@@ -68,6 +74,27 @@ class SentryTelemetry:
             params["project"] = await self._ids()
         issues = await self._pages(f"/api/0/organizations/{self.org}/issues/", params)
         return [_series(issue, measure, now) for issue in issues]
+
+    async def latest_event(self, short_id: str, frames: int = FRAMES) -> list[str]:
+        """What a person reads first on the issue page: the exception, the innermost stack
+        frames (`*` marks the application's own code) and the request route. Personal data
+        (user, cookies, headers, breadcrumbs) is never read; e-mail addresses in the message
+        and token-like path segments are masked."""
+        if not _SHORT_ID.match(short_id):
+            raise SourceError(f"Invalid Sentry issue {short_id!r}")
+        base = f"{self.url}/api/0/organizations/{self.org}"
+        found = await self._object(f"{base}/shortids/{short_id}/")
+        group = found.get("groupId")
+        if not group:
+            raise SourceError(f"Sentry issue {short_id} not found")
+        return _event_lines(await self._object(f"{base}/issues/{group}/events/latest/"), frames)
+
+    async def _object(self, url: str) -> dict[str, Any]:
+        response = await self._get(url, None)
+        payload = _json(response, url)
+        if not isinstance(payload, dict):
+            raise SourceError(f"{url}: HTTP {response.status_code}, unexpected reply")
+        return payload
 
     async def query(self, promql: str, at: float | None = None) -> list[Series]:
         raise _unsupported("promql")
@@ -133,6 +160,70 @@ def _json(response: httpx.Response, url: str) -> Any:
         return response.json()
     except ValueError as error:
         raise SourceError(f"{url}: HTTP {response.status_code}, not JSON") from error
+
+
+def _event_lines(event: dict[str, Any], frames: int) -> list[str]:
+    """The exception first, so it can seed a precedent search."""
+    entries = {e.get("type"): e.get("data") or {} for e in event.get("entries") or []}
+    values = (entries.get("exception") or {}).get("values") or []
+    lines = [f"message: {_masked(str(event.get('title') or ''))}"]
+    if values:
+        raised, *causes = list(reversed(values))
+        lines = [f"exception: {_exception(raised)}"]
+        lines += [f"  {line}" for line in _frames(raised, frames)]
+        lines += [f"caused by: {_exception(cause)}" for cause in causes]
+    request = entries.get("request") or {}
+    if request.get("url"):
+        lines.append(
+            f"request: {request.get('method') or ''} {_route(str(request['url']))}".strip()
+        )
+    lines.append(f"latest event: {event.get('dateCreated') or '?'}")
+    return lines
+
+
+def _exception(value: dict[str, Any]) -> str:
+    return f"{value.get('type') or '?'}: {_masked(str(value.get('value') or ''))}"
+
+
+def _frames(value: dict[str, Any], limit: int) -> list[str]:
+    """Innermost first: the three frames where it broke, then the application's own frames
+    (`*`), which a vendor-heavy stack would otherwise push out."""
+    stack = list(reversed((value.get("stacktrace") or {}).get("frames") or []))
+    chosen = stack[:3] + [f for f in stack[3:] if f.get("inApp")]
+    return [_frame(f) for f in chosen[:limit]]
+
+
+def _frame(frame: dict[str, Any]) -> str:
+    mark = "*" if frame.get("inApp") else " "
+    line = frame.get("lineNo")
+    where = f"{frame.get('filename') or frame.get('module') or '?'}:{'?' if line is None else line}"
+    return f"{mark} {where} in {frame.get('function') or '?'}"
+
+
+def _route(url: str) -> str:
+    """The URL without credentials and query; e-mails and token-like path segments masked,
+    route names (`product-variants`) kept."""
+    scheme, _, rest = url.split("?", 1)[0].split("#", 1)[0].rpartition("://")
+    host, _, path = rest.partition("/")
+    host = host.rpartition("@")[2]
+    segments = "/".join(_segment(part) for part in path.split("/"))
+    return f"{scheme}://{host}/{segments}" if scheme else f"{host}/{segments}"
+
+
+def _segment(part: str) -> str:
+    if _EMAIL.search(part):
+        return "<email>"
+    if len(part) < 8 or (_WORDS.match(part) and (len(part) < 20 or "-" in part or "_" in part)):
+        return part
+    mixed = part != part.lower() and part != part.upper()
+    if any(c.isdigit() for c in part) or mixed or len(part) >= 20:
+        return "<id>"
+    return part
+
+
+def _masked(text: str) -> str:
+    """Exception messages and titles: e-mails masked, URL query strings cut."""
+    return _EMAIL.sub("<email>", _QUERY.sub(r"\1?<query>", text))[:VALUE_CHARS]
 
 
 def _next(link: str) -> str | None:

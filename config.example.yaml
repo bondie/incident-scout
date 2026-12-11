@@ -202,9 +202,10 @@ rules:
 # Optional: diagnose every new incident with a local model (Ollama) and follow up on its
 # notification. Evidence queries see the incident's labels as $label and the evidence
 # window as $window. `promql`, `logql` and `cloudwatch` give a timeline, `logql_top` one total
-# per series, `logs_insights` either (a timeline when it groups by bin()), and `ecs_events`
-# the deployments and service events of the ECS cluster named by the query. A query runs
-# only for incidents of rules on its source.
+# per series, `logs_insights` either (a timeline when it groups by bin()), `ecs_events`
+# the deployments and service events of the ECS cluster named by the query, and
+# `sentry_event` the latest event of the Sentry issue named by the query (`$issue`). A query
+# runs only for incidents of rules on its source.
 # investigator:
 #   model: gemma4:12b                # pick yours with `scout eval eval/cases --models ...`
 #   think: false                     # fast mode; thinking rarely pays off for this task
@@ -243,6 +244,10 @@ rules:
 #       sources: [shop-a]
 #       log_groups: ['/aws/lambda/$label']
 #       query: 'filter @message like /Invoke Error|Task timed out|Runtime exited/ | parse @message /"errorMessage":"(?<error>[^"0-9]{0,120})/ | stats count(*) as value by error | sort value desc | limit 6'
+#     - name: Sentry event               # exception, innermost and own (*) frames, route
+#       kind: sentry_event
+#       sources: [errors]
+#       query: $issue
 
 # Optional: propose a ticket for the PM when an incident lasts or keeps coming back. Needs the
 # investigator. The card goes to a Teams channel; its buttons open `scout serve` on this machine.

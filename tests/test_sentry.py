@@ -273,3 +273,178 @@ def test_match_values_are_kept_as_text(tmp_path: Path):
         f"state_path: {tmp_path / 'state.db'}\nsource: {{type: http}}\nrules: [{rule}]\n"
     )
     assert load_config(path).rules[0].match == {"users": "0"}
+
+
+def frame(name: str, in_app: bool = False) -> dict[str, Any]:
+    return {"filename": f"/src/{name}.php", "function": name, "lineNo": 10, "inApp": in_app}
+
+
+EVENT = {
+    "dateCreated": "2026-12-11T11:50:00Z",
+    "title": "fallback title",
+    "user": {"email": "someone@example.com", "ip_address": "10.0.0.1"},
+    "entries": [
+        {
+            "type": "exception",
+            "data": {
+                "values": [
+                    {"type": "PDOException", "value": "constraint fails"},
+                    {
+                        "type": "RuntimeException",
+                        "value": "Order of jane.doe@example.com failed",
+                        "stacktrace": {
+                            "frames": [
+                                frame("index", in_app=True),
+                                frame("Kernel"),
+                                frame("Handler", in_app=True),
+                                frame("Vendor1"),
+                                frame("Vendor2"),
+                                frame("Vendor3"),
+                            ]
+                        },
+                    },
+                ]
+            },
+        },
+        {
+            "type": "request",
+            "data": {
+                "method": "POST",
+                "url": "https://edge-shop-a.example/api/v2/shop/orders/aB3-~xY9zz/items?token=s3cr3t",
+                "headers": [["Cookie", "session=abc"]],
+            },
+        },
+        {"type": "breadcrumbs", "data": {"values": [{"message": "user typed a password"}]}},
+    ],
+}
+
+
+def event_source(event: Any = EVENT, found: bool = True) -> tuple[SentryTelemetry, list[str]]:
+    paths: list[str] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        paths.append(request.url.path)
+        if "/shortids/" in request.url.path:
+            if not found:
+                return httpx.Response(404, json={"detail": "Not found"})
+            return httpx.Response(200, json={"groupId": "4242", "shortId": "SHOP-A-1"})
+        return httpx.Response(200, json=event)
+
+    return SentryTelemetry("acme", "secret", transport=httpx.MockTransport(handler)), paths
+
+
+def test_the_latest_event_shows_exception_frames_and_route_without_personal_data():
+    telemetry, paths = event_source()
+    lines = run(telemetry.latest_event("SHOP-A-1"))
+    assert paths == [
+        "/api/0/organizations/acme/shortids/SHOP-A-1/",
+        "/api/0/organizations/acme/issues/4242/events/latest/",
+    ]
+    assert lines == [
+        "exception: RuntimeException: Order of <email> failed",
+        "    /src/Vendor3.php:10 in Vendor3",
+        "    /src/Vendor2.php:10 in Vendor2",
+        "    /src/Vendor1.php:10 in Vendor1",
+        "  * /src/Handler.php:10 in Handler",
+        "  * /src/index.php:10 in index",
+        "caused by: PDOException: constraint fails",
+        "request: POST https://edge-shop-a.example/api/v2/shop/orders/<id>/items",
+        "latest event: 2026-12-11T11:50:00Z",
+    ]
+    text = "\n".join(lines)
+    for private in ("jane.doe", "someone@", "10.0.0.1", "session=abc", "password", "s3cr3t"):
+        assert private not in text
+
+
+def test_an_event_without_an_exception_shows_its_title():
+    telemetry, _ = event_source({"title": "Slow DB Query", "entries": []})
+    assert run(telemetry.latest_event("SHOP-A-1")) == [
+        "message: Slow DB Query",
+        "latest event: ?",
+    ]
+
+
+def test_a_bad_or_unknown_issue_fails_cleanly():
+    telemetry, paths = event_source()
+    with pytest.raises(SourceError, match="Invalid Sentry issue"):
+        run(telemetry.latest_event("../projects"))
+    assert paths == []
+    telemetry, _ = event_source(found=False)
+    with pytest.raises(SourceError, match="HTTP 404 Not found"):
+        run(telemetry.latest_event("SHOP-A-9"))
+
+
+def test_sentry_event_evidence_fills_the_issue_label():
+    from incident_scout.evidence import EvidenceQuery, collect
+
+    telemetry, paths = event_source()
+    query = EvidenceQuery("Sentry event", "sentry_event", "$issue", limit=2, source="errors")
+    pack = run(
+        collect(telemetry, [query], "sentry-new", "warning", "s", {"issue": "SHOP-A-1"}, NOW)
+    )
+    assert pack.sections[0].name == "Sentry event"
+    assert pack.sections[0].lines[:3] == [
+        "exception: RuntimeException: Order of <email> failed",
+        "    /src/Vendor3.php:10 in Vendor3",
+        "    /src/Vendor2.php:10 in Vendor2",
+    ]
+    assert "/shortids/SHOP-A-1/" in paths[0]
+
+
+@pytest.mark.parametrize(
+    ("url", "shown"),
+    [
+        (
+            "https://s.example/customers/jane@example.com/orders",
+            "https://s.example/customers/<email>/orders",
+        ),
+        ("https://user:pw@shop.example/a/b", "https://shop.example/a/b"),
+        (
+            "https://shop.example/api/v2/shop/orders/aBcDeFgHiJ",
+            "https://shop.example/api/v2/shop/orders/<id>",
+        ),
+        (
+            "https://shop.example/reset/abcdefghijklmnopqrstuvwxyz",
+            "https://shop.example/reset/<id>",
+        ),
+        (
+            "https://shop.example/api/v2/shop/product-variants/7/shipping-methods",
+            "https://shop.example/api/v2/shop/product-variants/7/shipping-methods",
+        ),
+        (
+            "https://shop.example/admin/payment_methods/red-t-shirt",
+            "https://shop.example/admin/payment_methods/red-t-shirt",
+        ),
+        (
+            "https://shop.example/payments/363971/capture?token=x#top",
+            "https://shop.example/payments/363971/capture",
+        ),
+        ("http://[::1]:8080/a", "http://[::1]:8080/a"),
+        ("shop.example/api", "shop.example/api"),
+    ],
+)
+def test_request_routes_keep_names_and_hide_personal_data(url: str, shown: str):
+    from incident_scout.sources.sentry import _route
+
+    assert _route(url) == shown
+
+
+def test_messages_lose_query_strings_and_encoded_emails():
+    from incident_scout.sources.sentry import _frame, _masked
+
+    text = "Client error: GET https://api.example/v1?token=s3cr3tvalue&email=a%40b.cz 401"
+    assert _masked(text) == "Client error: GET https://api.example/v1?<query> 401"
+    assert _masked("for a%40b.cz") == "for <email>"
+    assert _masked("GET /api/v1?token=s3cr3t failed") == "GET /api/v1?<query> failed"
+    assert (
+        _masked("`https://x.example/v1?a=1` resulted") == "`https://x.example/v1?<query>` resulted"
+    )
+    assert _masked("why? because") == "why? because"
+    assert _frame({"filename": "/src/a.php", "function": "f"}) == "  /src/a.php:? in f"
+
+
+def test_the_exception_line_seeds_the_precedent_search():
+    from incident_scout.evidence import _seed
+
+    assert _seed("exception: RuntimeException: boom") == "RuntimeException: boom"
+    assert _seed("message: Slow DB Query") == "Slow DB Query"
